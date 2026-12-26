@@ -1,0 +1,21 @@
+{
+  "name": "prowider",
+  "version": "1.0.0",
+  "description": "",
+  "scripts": {
+    "test": "node --env-file=.env.local test.mjs",
+    "build": "next build --webpack",
+    "dev": "next dev --webpack",
+    "start": "next start",
+    "setup": "node --env-file=.env.local setup.mjs"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "dependencies": {
+    "next": "^16.5.3",
+    "pg": "^8.23.1",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  }
+}

@@ -1,0 +1,41 @@
+import assert from 'node:assert/strict'
+import {readFile} from 'node:fs/promises'
+import {randomUUID} from 'node:crypto'
+const schema='test_'+randomUUID().replaceAll('-','')
+process.env.PGOPTIONS='-c search_path='+schema
+const {pool,query}=await import('./lib/db.mjs')
+const {submit,retry}=await import('./lib/leads.mjs')
+const {webhook,sign,subscribe}=await import('./lib/payment.mjs')
+await query('CREATE SCHEMA '+schema)
+try{
+ assert.equal((await query('select current_schema() s'))[0].s,schema)
+ await pool.query(await readFile('schema.sql','utf8'))
+ const lead=(n,service=1)=>({name:'Example',mobile:String(9000000000+n),city:'Delhi',details:'Demo',service})
+ const batch=await Promise.all(Array.from({length:20},(_,i)=>submit(lead(i))))
+ assert.equal(batch.filter(r=>r.reason).length,10)
+ assert.equal((await query('select * from assignment')).length,30)
+ assert.ok(batch.filter(r=>r.selected).every(r=>r.selected.includes(1)&&new Set(r.selected).size===3))
+ const counts=(await query('select used from provider where id between 2 and 4')).map(p=>p.used)
+ assert.ok(Math.max(...counts)-Math.min(...counts)<=1)
+ const races=await Promise.allSettled(Array.from({length:10},()=>submit(lead(0,2),true)))
+ assert.equal(races.filter(r=>r.reason?.status===409).length,9)
+ assert.ok(races.find(r=>r.value).value.selected.includes(5))
+ assert.equal((await retry()).notifications,3)
+ assert.equal((await retry()).notifications,0)
+ const payment=await subscribe(1)
+ const event=JSON.stringify({id:randomUUID(),payment:payment.id,status:'success'})
+ assert.throws(()=>webhook(event,'bad'),/signature/)
+ await webhook(event,sign(event))
+ assert.deepEqual((await submit(lead(0,3))).selected,[1,4,2])
+ assert.ok((await webhook(event,sign(event))).ignored)
+ assert.equal((await query('select used from provider where id=1'))[0].used,1)
+ const failed=JSON.stringify({id:randomUUID(),payment:(await subscribe(1)).id,status:'failed'})
+ await webhook(failed,sign(failed))
+ assert.equal((await query('select used from provider where id=1'))[0].used,1)
+ await query('update provider set active=false where id=4')
+ assert.match((await submit(lead(1,3))).reason,/inactive/)
+ console.log('Passed: concurrency, quotas, rotation, duplicates, retries, payments, inactivity')
+} finally {
+ await query('DROP SCHEMA '+schema+' CASCADE')
+ await pool.end()
+}
